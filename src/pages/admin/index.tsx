@@ -1236,6 +1236,21 @@ type InstallOptions = {
   monthRotate: string;
 };
 function GenerateCommandButton({ node, settings }: { node: NodeDetail, settings: any }) {
+  const { t } = useTranslation();
+  const [opened, setOpened] = useState(false);
+  return (
+    <Dialog.Root onOpenChange={open => { if (open) setOpened(true); }}>
+      <Dialog.Trigger>
+        <IconButton variant="ghost" title={t("admin.nodeTable.installCommand")}>
+          <Download size="18" />
+        </IconButton>
+      </Dialog.Trigger>
+      {opened && <InstallCommandContent node={node} settings={settings} />}
+    </Dialog.Root>
+  );
+}
+
+function InstallCommandContent({ node, settings }: { node: NodeDetail; settings: any }) {
   const [selectedPlatform, setSelectedPlatform] =
     React.useState<Platform>("linux");
   const [installOptions, setInstallOptions] = React.useState<InstallOptions>({
@@ -1397,12 +1412,6 @@ function GenerateCommandButton({ node, settings }: { node: NodeDetail, settings:
   };
   const { t } = useTranslation();
   return (
-    <Dialog.Root>
-      <Dialog.Trigger>
-        <IconButton variant="ghost" title={t("admin.nodeTable.installCommand")}>
-          <Download size="18" />
-        </IconButton>
-      </Dialog.Trigger>
       <Dialog.Content>
         <Dialog.Title>
           {t("admin.nodeTable.installCommand", "一键部署指令")}
@@ -1961,7 +1970,6 @@ function GenerateCommandButton({ node, settings }: { node: NodeDetail, settings:
           </Flex>
         </div>
       </Dialog.Content>
-    </Dialog.Root>
   );
 }
 

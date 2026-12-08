@@ -60,7 +60,7 @@ export function NodeDetailsProvider({ children, poll = false }: { children: Reac
 
   const refresh = React.useCallback(async () => {
     request.current?.abort();
-    if (poll && document.hidden) return;
+    if (poll && (document.hidden || !document.hasFocus())) return;
     const controller = new AbortController();
     request.current = controller;
     try {
@@ -85,19 +85,27 @@ export function NodeDetailsProvider({ children, poll = false }: { children: Reac
   React.useEffect(() => {
     let timer: number | undefined;
     function sync() {
-      window.clearInterval(timer);
-      if (poll && document.hidden) {
+      if (poll && (document.hidden || !document.hasFocus())) {
+        window.clearInterval(timer);
+        timer = undefined;
         request.current?.abort();
         return;
       }
+      if (timer !== undefined) return;
       void refresh();
       if (poll) timer = window.setInterval(() => {
-        if (!document.hidden && !request.current) void refresh();
+        if (!document.hidden && document.hasFocus() && !request.current) void refresh();
       }, 5000);
     }
     sync();
-    if (poll) document.addEventListener("visibilitychange", sync);
+    if (poll) {
+      document.addEventListener("visibilitychange", sync);
+      window.addEventListener("focus", sync);
+      window.addEventListener("blur", sync);
+    }
     return () => {
+      window.removeEventListener("focus", sync);
+      window.removeEventListener("blur", sync);
       document.removeEventListener("visibilitychange", sync);
       window.clearInterval(timer);
       request.current?.abort();

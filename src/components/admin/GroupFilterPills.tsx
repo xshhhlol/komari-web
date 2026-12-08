@@ -19,16 +19,12 @@ export const GroupFilterPills = ({
   setGroupFilter: (g: string) => void;
 }) => {
   const { t } = useTranslation();
-  const Pill = ({
-    value,
-    label,
-    count,
-  }: {
-    value: string;
-    label: string;
-    count: number;
-  }) => (
+  // Return keyed elements directly so a refresh preserves the existing buttons.
+  const pill = (
+    value: string, label: string, count: number,
+  ) => (
     <button
+      key={value}
       type="button"
       className="group-pill"
       data-active={groupFilter === value}
@@ -50,21 +46,9 @@ export const GroupFilterPills = ({
   );
   return (
     <Flex gap="2" wrap="wrap" align="center">
-      <Pill
-        value={GROUP_ALL}
-        label={t("admin.group.filterAll", "全部分组")}
-        count={total}
-      />
-      {ungroupedCount > 0 && (
-        <Pill
-          value={GROUP_UNGROUPED}
-          label={t("admin.group.ungrouped", "未分组")}
-          count={ungroupedCount}
-        />
-      )}
-      {groups.map((g) => (
-        <Pill key={g} value={g} label={g} count={counts[g] ?? 0} />
-      ))}
+      {pill(GROUP_ALL, t("admin.group.filterAll", "全部分组"), total)}
+      {ungroupedCount > 0 && pill(GROUP_UNGROUPED, t("admin.group.ungrouped", "未分组"), ungroupedCount)}
+      {groups.map(g => pill(g, g, counts[g] ?? 0))}
     </Flex>
   );
 };
