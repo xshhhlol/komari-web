@@ -36,33 +36,82 @@ interface NodeDetailsContextType {
   refresh: () => void;
 }
 const NodeDetailsContext = React.createContext<NodeDetailsContextType | undefined>(undefined);
-export const NodeDetailsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [nodeDetail, setNodeDetail] = React.useState<NodeDetail[] | []>([]);
-  const [isLoading, setIsLoading] = React.useState<boolean>(false);
-  const [error, setError] = React.useState<string | null>(null);
+const RefreshContext = React.createContext<() => void>(() => {});
+export const useNodeRefresh = () => React.useContext(RefreshContext);
 
-  const refresh = () => {
-    fetch("/api/admin/client/list")
-      .then((response) => response.json())
-      .then((data: NodeDetail[]) => {
-        setNodeDetail(data);
-        setIsLoading(false);
-      })
-      .catch((error) => {
-        setError(error.message);
-        setIsLoading(false);
-      });
-  };
-    React.useEffect(() => {
-        setIsLoading(true);
-        refresh();
-    }, []);
+function reconcileNodes(previous: NodeDetail[], incoming: NodeDetail[]) {
+  const byId = new Map(previous.map(node => [node.uuid, node]));
+  const next = incoming.map(node => {
+    const old = byId.get(node.uuid);
+    if (!old) return node;
+    const keys = Object.keys(node);
+    return keys.length === Object.keys(old).length && keys.every(key => old[key] === node[key])
+      ? old : node;
+  });
+  return next.length === previous.length && next.every((node, i) => node === previous[i])
+    ? previous : next;
+}
+
+export function NodeDetailsProvider({ children, poll = false }: { children: React.ReactNode; poll?: boolean }) {
+  const [nodeDetail, setNodeDetail] = React.useState<NodeDetail[]>([]);
+  const [isLoading, setIsLoading] = React.useState(true);
+  const [error, setError] = React.useState<string | null>(null);
+  const request = React.useRef<AbortController | null>(null);
+
+  const refresh = React.useCallback(async () => {
+    request.current?.abort();
+    if (poll && document.hidden) return;
+    const controller = new AbortController();
+    request.current = controller;
+    try {
+      const response = await fetch("/api/admin/client/list", { signal: controller.signal });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const data = await response.json();
+      if (!Array.isArray(data)) throw new Error("Invalid node list");
+      if (!controller.signal.aborted) {
+        setNodeDetail(previous => reconcileNodes(previous, data));
+        setError(null);
+      }
+    } catch (e) {
+      if (!controller.signal.aborted) setError(String(e));
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        if (!controller.signal.aborted) setIsLoading(false);
+      }
+    }
+  }, [poll]);
+
+  React.useEffect(() => {
+    let timer: number | undefined;
+    function sync() {
+      window.clearInterval(timer);
+      if (poll && document.hidden) {
+        request.current?.abort();
+        return;
+      }
+      void refresh();
+      if (poll) timer = window.setInterval(() => {
+        if (!document.hidden && !request.current) void refresh();
+      }, 5000);
+    }
+    sync();
+    if (poll) document.addEventListener("visibilitychange", sync);
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      window.clearInterval(timer);
+      request.current?.abort();
+    };
+  }, [poll, refresh]);
+
   return (
-    <NodeDetailsContext.Provider value={{ nodeDetail, isLoading, error, refresh }}>
-      {children}
-    </NodeDetailsContext.Provider>
+    <RefreshContext.Provider value={refresh}>
+      <NodeDetailsContext.Provider value={{ nodeDetail, isLoading, error, refresh }}>
+        {children}
+      </NodeDetailsContext.Provider>
+    </RefreshContext.Provider>
   );
-};
+}
 
 export const useNodeDetails = () => {
     const context = React.useContext(NodeDetailsContext);

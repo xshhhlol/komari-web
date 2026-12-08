@@ -428,6 +428,7 @@ export class RPC2Client {
 
     // 按配置的间隔发送心跳包
     this.heartbeatInterval = setInterval(() => {
+      if (document.hidden && /^\/admin\/?$/.test(window.location.pathname)) return;
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
         try {
           // 发送心跳包作为通知请求（不期望响应）

@@ -6,6 +6,7 @@ import {
 import React, { useEffect, useState } from "react";
 import {
   NodeDetailsProvider,
+  useNodeRefresh,
   useNodeDetails,
   type NodeDetail,
 } from "@/contexts/NodeDetailsContext";
@@ -133,14 +134,14 @@ const orderTags = (tags: string[], tagOrder?: string): string[] => {
 
 const NodeDetailsPage = () => {
   return (
-    <NodeDetailsProvider>
+    <NodeDetailsProvider poll>
       <Layout />
     </NodeDetailsProvider>
   );
 };
 
 const Layout = () => {
-  const { nodeDetail, isLoading, error, refresh } = useNodeDetails();
+  const { nodeDetail, isLoading, error } = useNodeDetails();
   const { publicInfo } = usePublicInfo();
   const [groupFilter, setGroupFilter] = useState<string>(GROUP_ALL);
   const [selectedNodes, setSelectedNodes] = useState<string[]>([]);
@@ -177,19 +178,14 @@ const Layout = () => {
   }, [groups, groupFilter]);
 
   // 不设搜索框：IP、名称都直接显示在页面上，用浏览器自带的查找即可
-  const filteredNodes = nodes
+  const filteredNodes = React.useMemo(() => nodes
     .filter((node) => {
       if (groupFilter === GROUP_ALL) return true;
       const g = (node.group || "").trim();
       if (groupFilter === GROUP_UNGROUPED) return !g;
       return g === groupFilter;
     })
-    .sort((a, b) => a.weight - b.weight);
-
-  useEffect(() => {
-    const interval = setInterval(() => { refresh() }, 5000);
-    return () => clearInterval(interval);
-  }, [nodeDetail]);
+    .sort((a, b) => a.weight - b.weight), [nodes, groupFilter]);
 
   if (isLoading) return <Loading text="" />;
   if (error) return <div>{error}</div>;
@@ -235,7 +231,7 @@ const Header = ({
   groupFilter: string;
 }) => {
   const { t } = useTranslation();
-  const { refresh } = useNodeDetails();
+  const refresh = useNodeRefresh();
   const [loading, setLoading] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -859,21 +855,22 @@ const TagManageButton = () => {
   );
 };
 
-const SortableRow = ({
+const SortableRow = React.memo(({
   node,
-  selectedNodes,
+  selected,
+  isMobile,
   handleSelectNode,
   settings
 }: {
   node: NodeDetail;
-  selectedNodes: string[];
+  selected: boolean;
+  isMobile: boolean;
   handleSelectNode: (uuid: string, checked: boolean) => void;
   settings: any;
 }) => {
   const { attributes, listeners, setNodeRef, transform, transition } =
     useSortable({ id: node.uuid });
   const { t } = useTranslation();
-  const isMobile = useIsMobile();
   const style = {
     transform: CSS.Transform.toString(transform),
     transition,
@@ -886,7 +883,7 @@ const SortableRow = ({
     <TableRow
       ref={setNodeRef}
       style={style}
-      data-selected={selectedNodes.includes(node.uuid)}
+      data-selected={selected}
     >
       <TableCell>
         <div
@@ -911,13 +908,13 @@ const SortableRow = ({
       </TableCell>
       <TableCell>
         <Checkbox
-          checked={selectedNodes.includes(node.uuid)}
+          checked={selected}
           onCheckedChange={(checked) => handleSelectNode(node.uuid, !!checked)}
         />
       </TableCell>
       <TableCell>
         <div className="flex items-center gap-1">
-          <DetailView node={node} />
+          <DetailView node={node} isMobile={isMobile} />
           <span
             role="button"
             className="nn-copy"
@@ -1001,7 +998,7 @@ const SortableRow = ({
       </TableCell>
     </TableRow>
   );
-};
+});
 
 const NodeTable = ({
   nodes,
@@ -1010,9 +1007,10 @@ const NodeTable = ({
 }: {
   nodes: NodeDetail[];
   selectedNodes: string[];
-  setSelectedNodes: (nodes: string[]) => void;
+  setSelectedNodes: React.Dispatch<React.SetStateAction<string[]>>;
 }) => {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   const sensors = useSensors(
     useSensor(MouseSensor, {
       // 需要按住 10px 距离才开始拖拽，避免与点击冲突
@@ -1083,13 +1081,11 @@ const NodeTable = ({
     setSelectedNodes(checked ? localNodes.map((node) => node.uuid) : []);
   };
 
-  const handleSelectNode = (uuid: string, checked: boolean) => {
-    setSelectedNodes(
-      checked
-        ? [...selectedNodes, uuid]
-        : selectedNodes.filter((id) => id !== uuid)
-    );
-  };
+  const handleSelectNode = React.useCallback((uuid: string, checked: boolean) => {
+    setSelectedNodes(previous => checked ? [...previous, uuid] : previous.filter(id => id !== uuid));
+  }, [setSelectedNodes]);
+  const orderKey = localNodes.map(node => node.uuid).join(",");
+  const sortableIds = React.useMemo(() => orderKey ? orderKey.split(",") : [], [orderKey]);
   return (
     <div className={`nn-table-card ${isDragging ? "select-none" : ""}`}>
       <DndContext
@@ -1133,14 +1129,15 @@ const NodeTable = ({
               </TableRow>
             )}
             <SortableContext
-              items={localNodes.map((node) => node.uuid)}
+              items={sortableIds}
               strategy={verticalListSortingStrategy}
             >
               {localNodes.map((node) => (
                 <SortableRow
                   key={node.uuid}
                   node={node}
-                  selectedNodes={selectedNodes}
+                  isMobile={isMobile}
+                  selected={selectedNodes.includes(node.uuid)}
                   handleSelectNode={handleSelectNode}
                   settings={settings}
                 />
@@ -1178,7 +1175,7 @@ const ActionButtons = ({ node, settings }: { node: NodeDetail, settings: any }) 
 export default NodeDetailsPage;
 function DeleteButton({ node }: { node: NodeDetail }) {
   const { t } = useTranslation();
-  const { refresh } = useNodeDetails();
+  const refresh = useNodeRefresh();
   const [open, setOpen] = React.useState(false);
   const [deleting, setDeleting] = React.useState(false);
   const handleDelete = async () => {
@@ -1971,6 +1968,23 @@ function GenerateCommandButton({ node, settings }: { node: NodeDetail, settings:
 function EditButton({ node }: { node: NodeDetail }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  return (
+    <Dialog.Root open={open} onOpenChange={setOpen}>
+      <Dialog.Trigger>
+        <IconButton
+          variant="ghost"
+          title={t("admin.nodeEdit.editInfo", "编辑信息")}
+        >
+          <Pencil size="18" />
+        </IconButton>
+      </Dialog.Trigger>
+      {open && <EditContent node={node} close={() => setOpen(false)} />}
+    </Dialog.Root>
+  );
+}
+
+function EditContent({ node, close }: { node: NodeDetail; close: () => void }) {
+  const { t } = useTranslation();
   const { nodeDetail, refresh } = useNodeDetails();
   const { publicInfo } = usePublicInfo();
   const nameRef = React.useRef<HTMLInputElement>(null);
@@ -2026,7 +2040,7 @@ function EditButton({ node }: { node: NodeDetail }) {
         },
       });
       refresh();
-      setOpen(false);
+      close();
       toast.success(t("admin.nodeEdit.saveSuccess", "保存成功"));
     } catch (error) {
       console.error("Error updating client:", error);
@@ -2035,15 +2049,6 @@ function EditButton({ node }: { node: NodeDetail }) {
     }
   };
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Trigger>
-        <IconButton
-          variant="ghost"
-          title={t("admin.nodeEdit.editInfo", "编辑信息")}
-        >
-          <Pencil size="18" />
-        </IconButton>
-      </Dialog.Trigger>
       <Dialog.Content>
         <Dialog.Title>{t("admin.nodeEdit.editInfo", "编辑信息")}</Dialog.Title>
         <div className="flex flex-col gap-4">
@@ -2201,13 +2206,11 @@ function EditButton({ node }: { node: NodeDetail }) {
           </Button>
         </Flex>
       </Dialog.Content>
-    </Dialog.Root>
   );
 }
 
-function DetailView({ node }: { node: NodeDetail }) {
+function DetailView({ node, isMobile }: { node: NodeDetail; isMobile: boolean }) {
   const { t } = useTranslation();
-  const isMobile = useIsMobile();
 
   return (
     <Drawer direction={isMobile ? "bottom" : "right"}>
@@ -2442,7 +2445,7 @@ function DetailView({ node }: { node: NodeDetail }) {
 
 function BillingButton({ node }: { node: NodeDetail }) {
   const { t } = useTranslation();
-  const { refresh } = useNodeDetails();
+  const refresh = useNodeRefresh();
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [billingCycle, setBillingCycle] = React.useState<string>(
